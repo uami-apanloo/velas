@@ -282,13 +282,13 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
       const blow = blowRef.current;
       const flavor = CAKE_FLAVORS[flavorRef.current];
 
-      // Responsive cake geometry fitted generously inside both width and height
+      // Responsive cake geometry: fit tallest flame through pedestal base cleanly inside width & height
       const denseLayout = candles.length > 12;
-      const cakeWidth = Math.max(200, Math.min(width * 0.86, height * 0.84, 460));
+      const cakeWidth = Math.max(180, Math.min(width * 0.75, height * 0.62, 430));
       const cakeHeight = cakeWidth * (denseLayout ? 0.42 : 0.45);
       const topEllipseRy = cakeWidth * (denseLayout ? 0.195 : 0.16);
       const cx = width / 2;
-      const cakeTopY = height * (denseLayout ? 0.49 : 0.51);
+      const cakeTopY = height * 0.5 - cakeWidth * (denseLayout ? 0.19 : 0.17);
       const cakeBottomY = cakeTopY + cakeHeight;
 
       // Update candle physics

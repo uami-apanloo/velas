@@ -72,7 +72,9 @@ export default function App() {
 
   const [litCount, setLitCount] = useState<number>(initialPrefs.candleCount);
   const [relightToken, setRelightToken] = useState<number>(0);
-  const [sheetOpen, setSheetOpen] = useState<boolean>(false);
+  const [sheetOpen, setSheetOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
+  );
   const [qrOpen, setQrOpen] = useState<boolean>(false);
 
   const { micStatus, errorMessage, blowIntensity, startMic } = useBlowDetector({
@@ -178,19 +180,28 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setSheetOpen(true)}
-            aria-label="Personalizar pastel"
-            className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#d8ced9] hover:text-[#faf4ec] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            onClick={() => setSheetOpen((prev) => !prev)}
+            aria-label={sheetOpen ? 'Ocultar ajustes' : 'Ajustes del pastel'}
+            aria-expanded={sheetOpen}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+              sheetOpen
+                ? 'bg-white/10 text-amber-300'
+                : 'text-[#d8ced9] hover:text-[#faf4ec] hover:bg-white/[0.06]'
+            }`}
           >
             <SlidersHorizontal className="w-5 h-5" />
           </button>
         </div>
       </header>
 
-      {/* Main Content: Single centered stage on mobile, balanced 2-column stage on desktop */}
-      <main className="flex-1 w-full max-w-6xl mx-auto flex flex-col lg:grid lg:grid-cols-12 lg:gap-8 lg:px-6 lg:py-6">
+      {/* Main Content: Full-stage on mobile/iPad, expandable 2-column on wide desktop */}
+      <main className="flex-1 w-full max-w-6xl mx-auto flex flex-col xl:grid xl:grid-cols-12 xl:gap-8 xl:px-6 xl:py-6">
         {/* Cake Stage */}
-        <section className="flex-1 flex flex-col lg:col-span-7 xl:col-span-8 lg:bg-[#1b1420] lg:border lg:border-white/[0.07] lg:rounded-3xl overflow-hidden relative">
+        <section
+          className={`flex-1 flex flex-col xl:bg-[#1b1420] xl:border xl:border-white/[0.07] xl:rounded-3xl overflow-hidden relative ${
+            sheetOpen ? 'xl:col-span-7 2xl:col-span-8' : 'xl:col-span-12'
+          }`}
+        >
           {/* Greeting Headline */}
           <div className="px-5 pt-5 pb-1 text-center z-10 pointer-events-none">
             <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#faf4ec] text-balance">
@@ -210,7 +221,7 @@ export default function App() {
           </div>
 
           {/* Interactive Canvas */}
-          <div className="flex-1 min-h-[300px] sm:min-h-[380px] lg:min-h-[440px] relative">
+          <div className="flex-1 min-h-[280px] sm:min-h-[380px] xl:min-h-[460px] relative">
             <CakeCanvas
               candleCount={candleCount}
               flavorId={flavorId}
@@ -224,7 +235,7 @@ export default function App() {
           </div>
 
           {/* Bottom Thumb Zone Controls (Mobile & Desktop Stage Footer) */}
-          <div className="px-4 sm:px-6 pb-safe pt-2 pb-4 bg-gradient-to-t from-[#140f17] via-[#140f17]/95 to-transparent lg:from-[#1b1420] lg:via-[#1b1420]/95 z-20">
+          <div className="px-4 sm:px-6 pb-safe pt-2 pb-4 bg-gradient-to-t from-[#140f17] via-[#140f17]/95 to-transparent xl:from-[#1b1420] xl:via-[#1b1420]/95 z-20">
             {/* Live Blow Intensity Meter */}
             <div className="max-w-md mx-auto mb-3">
               <div className="flex items-center justify-between text-xs text-[#b5a8b9] mb-1.5">
@@ -304,52 +315,64 @@ export default function App() {
           </div>
         </section>
 
-        {/* Desktop Customization Panel */}
-        <aside className="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col justify-between bg-[#1b1420] border border-white/[0.07] rounded-3xl p-6">
-          <div>
-            <h2 className="font-display text-xl font-bold text-[#faf4ec] mb-1">
-              Personaliza tu pastel
-            </h2>
-            <p className="text-sm text-[#b5a8b9] mb-6">
-              Ajusta las velas, el sabor o la sensibilidad antes de soplar. Toca cualquier vela para encenderla o apagarla.
-            </p>
+        {/* Wide Desktop Customization Panel (toggleable) */}
+        {sheetOpen && (
+          <aside className="hidden xl:flex xl:col-span-5 2xl:col-span-4 flex-col justify-between bg-[#1b1420] border border-white/[0.07] rounded-3xl p-6">
+            <div>
+              <div className="flex items-start justify-between gap-2 mb-1">
+                <h2 className="font-display text-xl font-bold text-[#faf4ec]">
+                  Personaliza tu pastel
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setSheetOpen(false)}
+                  aria-label="Ocultar ajustes"
+                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-[#c9becb] hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-sm text-[#b5a8b9] mb-6">
+                Ajusta las velas, el sabor o la sensibilidad antes de soplar. Toca cualquier vela para encenderla o apagarla.
+              </p>
 
-            <CustomizeControls
-              candleCount={candleCount}
-              onCandleCountChange={setCandleCount}
-              flavorId={flavorId}
-              onFlavorChange={setFlavorId}
-              wishText={wishText}
-              onWishTextChange={setWishText}
-              sensitivity={sensitivity}
-              onSensitivityChange={setSensitivity}
-            />
-          </div>
+              <CustomizeControls
+                candleCount={candleCount}
+                onCandleCountChange={setCandleCount}
+                flavorId={flavorId}
+                onFlavorChange={setFlavorId}
+                wishText={wishText}
+                onWishTextChange={setWishText}
+                sensitivity={sensitivity}
+                onSensitivityChange={setSensitivity}
+              />
+            </div>
 
-          <div className="pt-6 mt-6 border-t border-white/[0.08] flex items-center justify-between text-xs text-[#9c8fa1]">
-            <span>Toca una vela en el pastel para probar</span>
-            <button
-              type="button"
-              onClick={handleRelightAll}
-              className="text-amber-300 hover:text-amber-200 font-medium cursor-pointer whitespace-nowrap"
-            >
-              Encender todas
-            </button>
-          </div>
-        </aside>
+            <div className="pt-6 mt-6 border-t border-white/[0.08] flex items-center justify-between text-xs text-[#9c8fa1]">
+              <span>Toca una vela en el pastel para probar</span>
+              <button
+                type="button"
+                onClick={handleRelightAll}
+                className="text-amber-300 hover:text-amber-200 font-medium cursor-pointer whitespace-nowrap"
+              >
+                Encender todas
+              </button>
+            </div>
+          </aside>
+        )}
       </main>
 
-      {/* Mobile Bottom Sheet for Customization */}
+      {/* Mobile & iPad Bottom Sheet / Modal for Customization */}
       {sheetOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/60 backdrop-blur-sm"
+          className="fixed inset-0 z-50 xl:hidden flex flex-col justify-end sm:items-center sm:justify-center sm:p-6 bg-black/60 backdrop-blur-sm"
           onClick={() => setSheetOpen(false)}
         >
           <div
-            className="bg-[#1b1420] border-t border-white/10 rounded-t-3xl px-5 pt-3 pb-safe max-h-[85dvh] overflow-y-auto"
+            className="w-full sm:max-w-md bg-[#1b1420] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl px-5 pt-3 sm:pt-5 pb-safe max-h-[85dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1.5 bg-white/20 rounded-full mx-auto mb-4" />
+            <div className="w-10 h-1.5 bg-white/20 rounded-full mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-5">
               <h2 className="font-display text-lg font-bold text-[#faf4ec]">
                 Personalizar pastel
