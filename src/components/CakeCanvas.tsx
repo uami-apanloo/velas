@@ -795,7 +795,7 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative w-full h-full min-h-[280px] select-none touch-manipulation">
+    <div ref={containerRef} className="absolute inset-0 select-none touch-manipulation">
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
