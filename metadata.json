@@ -1,0 +1,6 @@
+{
+  "name": "Sopla las Velas",
+  "description": "Pastel interactivo de cumpleaños con velas que se apagan gradualmente al soplar por el micrófono del celular.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
