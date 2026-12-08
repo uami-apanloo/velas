@@ -13,7 +13,7 @@ interface CustomizeControlsProps {
   onSensitivityChange: (val: number) => void;
 }
 
-const PRESET_CANDLES = [1, 3, 5, 7, 10, 12];
+const PRESET_CANDLES = [1, 10, 25, 40, 55, 80];
 
 export const CustomizeControls: React.FC<CustomizeControlsProps> = ({
   candleCount,
@@ -46,14 +46,30 @@ export const CustomizeControls: React.FC<CustomizeControlsProps> = ({
         />
       </div>
 
-      {/* Candle count */}
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-sm font-medium text-[#e8dfd5]">Cantidad de velas</span>
+      {/* Candle count (1 to 100) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <label
+            htmlFor="candle-count-slider"
+            className="text-sm font-medium text-[#e8dfd5]"
+          >
+            Cantidad de velas
+          </label>
           <span className="text-sm font-semibold text-amber-300 tabular-nums">
             {candleCount} {candleCount === 1 ? 'vela' : 'velas'}
           </span>
         </div>
+
+        <input
+          id="candle-count-slider"
+          type="range"
+          min={1}
+          max={100}
+          step={1}
+          value={candleCount}
+          onChange={(e) => onCandleCountChange(parseInt(e.target.value, 10))}
+          className="w-full h-2 rounded-lg appearance-none bg-[#2b2131] accent-amber-400 cursor-pointer"
+        />
 
         <div className="flex items-center gap-2">
           <button
@@ -72,7 +88,7 @@ export const CustomizeControls: React.FC<CustomizeControlsProps> = ({
                 key={num}
                 type="button"
                 onClick={() => onCandleCountChange(num)}
-                className={`min-h-[44px] rounded-xl text-sm font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
                   candleCount === num
                     ? 'bg-amber-400 text-[#1a131d] font-semibold'
                     : 'bg-[#221a27] border border-white/10 text-[#d8ced9] hover:bg-[#2d2334]'
@@ -85,8 +101,8 @@ export const CustomizeControls: React.FC<CustomizeControlsProps> = ({
 
           <button
             type="button"
-            onClick={() => onCandleCountChange(Math.min(12, candleCount + 1))}
-            disabled={candleCount >= 12}
+            onClick={() => onCandleCountChange(Math.min(100, candleCount + 1))}
+            disabled={candleCount >= 100}
             aria-label="Más velas"
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#221a27] border border-white/10 text-[#faf4ec] hover:bg-[#2d2334] disabled:opacity-40 transition-colors cursor-pointer"
           >

@@ -19,6 +19,8 @@ import {
   playCelebrationChime,
   playRelightSound,
   playSnuffSound,
+  stopCelebration,
+  unlockSoundEffects,
 } from './utils/soundEffects';
 
 interface SavedPrefs {
@@ -37,7 +39,7 @@ function loadPrefs(): SavedPrefs {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SavedPrefs>;
       return {
-        candleCount: Math.min(12, Math.max(1, Number(parsed.candleCount) || 5)),
+        candleCount: Math.min(100, Math.max(1, Number(parsed.candleCount) || 5)),
         flavorId:
           parsed.flavorId && ['strawberry', 'chocolate', 'vanilla', 'pistachio'].includes(parsed.flavorId)
             ? parsed.flavorId
@@ -82,6 +84,21 @@ export default function App() {
     void startMic();
   }, [startMic]);
 
+  // Unlock celebration AudioContext on first touch/click (required by Safari iOS/iPadOS)
+  useEffect(() => {
+    const unlock = () => {
+      unlockSoundEffects();
+      window.removeEventListener('touchend', unlock);
+      window.removeEventListener('click', unlock);
+    };
+    window.addEventListener('touchend', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('touchend', unlock);
+      window.removeEventListener('click', unlock);
+    };
+  }, []);
+
   // Save preferences locally
   useEffect(() => {
     try {
@@ -98,6 +115,7 @@ export default function App() {
   const allExtinguished = litCount === 0;
 
   const handleRelightAll = useCallback(() => {
+    stopCelebration();
     setRelightToken((t) => t + 1);
     playRelightSound(soundEnabled);
   }, [soundEnabled]);

@@ -313,48 +313,54 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
         const aperiodicScore =
           maxPeriodicity >= 0.48
             ? 0
-            : Math.max(0, Math.min(1, (0.48 - maxPeriodicity) / 0.18));
+            : Math.max(0, Math.min(1, (0.48 - maxPeriodicity) / 0.16));
 
         const flatnessScore =
           spectralFlatness <= 0.08
             ? 0
-            : Math.max(0, Math.min(1, (spectralFlatness - 0.08) / 0.22));
+            : Math.max(0, Math.min(1, (spectralFlatness - 0.08) / 0.18));
 
         const windShapeRatio =
-          (windLowPower * 1.25 + hissPower * 1.35) / Math.max(1e-10, vocalPower);
+          (windLowPower * 1.25 + hissPower * 1.75) / Math.max(1e-10, vocalPower);
         const windShapeScore = Math.max(
-          0.4,
-          Math.min(1, (Math.log10(windShapeRatio + 1e-4) + 0.85) / 1.3)
+          0.45,
+          Math.min(1, (Math.log10(windShapeRatio + 1e-4) + 0.95) / 1.25)
         );
 
-        const blowPurity = aperiodicScore * flatnessScore * windShapeScore;
+        const rawPurity = aperiodicScore * flatnessScore * windShapeScore;
+        // Treat rawPurity as a classifier confidence: once confirmed (> 0.38), allow full blow strength
+        const classifierGain =
+          rawPurity < 0.16 ? 0 : Math.min(1, (rawPurity - 0.14) / 0.26);
 
-        // 6. Sensitivity-scaled RMS threshold (tuned for both phone close mics and distant iPad bezel mics)
+        // 6. Sensitivity-scaled RMS threshold (effortless for distant iPad mics at high sensitivity)
         const sens = sensitivityRef.current; // 0.15 .. 1.60
-        const minActivationRms = 0.005 + Math.pow((1.6 - sens) / 1.45, 1.35) * 0.038;
-        const effectiveFloor = Math.max(ambientRmsRef.current * 1.75, minActivationRms);
+        const tNorm = (1.6 - sens) / 1.45; // 0 at max sensitivity, 1 at min sensitivity
+        const minActivationRms = 0.0025 + Math.pow(tNorm, 1.45) * 0.032;
+        const ambientMult = 1.32 + tNorm * 0.65;
+        const effectiveFloor = Math.max(ambientRmsRef.current * ambientMult, minActivationRms);
         const excessRms = Math.max(0, rms - effectiveFloor);
 
-        // 7. Sustained airflow gate (~105ms continuous blow -> ignores short claps & taps)
-        const passesSignature = excessRms > 0.002 && blowPurity > 0.2;
+        // 7. Sustained airflow gate (~90ms continuous blow -> ignores short claps & taps)
+        const passesSignature = excessRms > 0.0012 && classifierGain > 0.25;
         if (passesSignature) {
-          sustainGateRef.current = Math.min(1, sustainGateRef.current + dt * 8.2);
+          sustainGateRef.current = Math.min(1, sustainGateRef.current + dt * 9.5);
         } else {
-          sustainGateRef.current = Math.max(0, sustainGateRef.current - dt * 6.0);
+          sustainGateRef.current = Math.max(0, sustainGateRef.current - dt * 5.2);
         }
 
-        const gated = sustainGateRef.current > 0.32 ? sustainGateRef.current : 0;
+        const gated = sustainGateRef.current > 0.28 ? sustainGateRef.current : 0;
 
-        const fullScaleRms = 0.072 / Math.max(0.35, sens);
-        const normalizedStrength = Math.min(1, excessRms / Math.max(0.015, fullScaleRms));
+        // Easy dynamic range so users don't run out of breath when viewing iPad/phone at arm's length
+        const fullScaleRms = 0.016 + Math.pow(tNorm, 1.3) * 0.055;
+        const normalizedStrength = Math.min(1, excessRms / fullScaleRms);
 
-        const targetBlow = Math.min(1, normalizedStrength * blowPurity * gated * 1.45);
+        const targetBlow = Math.min(1, normalizedStrength * classifierGain * gated * 1.3);
 
-        const alpha = targetBlow > smoothedLevelRef.current ? 0.34 : 0.2;
+        const alpha = targetBlow > smoothedLevelRef.current ? 0.38 : 0.18;
         smoothedLevelRef.current =
           smoothedLevelRef.current * (1 - alpha) + targetBlow * alpha;
 
-        const cleanLevel = smoothedLevelRef.current < 0.03 ? 0 : smoothedLevelRef.current;
+        const cleanLevel = smoothedLevelRef.current < 0.025 ? 0 : smoothedLevelRef.current;
         setBlowIntensity(cleanLevel);
 
         rafRef.current = requestAnimationFrame(sampleLoop);

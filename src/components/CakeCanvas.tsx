@@ -65,9 +65,9 @@ const STATIC_SPRINKLES: Sprinkle[] = Array.from({ length: 28 }, (_, i) => {
 function buildCandles(count: number, flavorId: CakeFlavorId): CandleState[] {
   const flavor = CAKE_FLAVORS[flavorId];
   const candles: CandleState[] = [];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
   for (let i = 0; i < count; i++) {
-    // Arrange candles in a gentle 2-row arc when > 5, single arc when <= 5
     let xRatio = 0;
     let yOffset = 0;
 
@@ -78,7 +78,7 @@ function buildCandles(count: number, flavorId: CakeFlavorId): CandleState[] {
       const t = i / (count - 1);
       xRatio = (t - 0.5) * 0.72;
       yOffset = Math.cos((t - 0.5) * Math.PI) * 0.18;
-    } else {
+    } else if (count <= 12) {
       const backCount = Math.ceil(count / 2);
       const isBack = i < backCount;
       if (isBack) {
@@ -92,18 +92,25 @@ function buildCandles(count: number, flavorId: CakeFlavorId): CandleState[] {
         xRatio = (t - 0.5) * 0.66;
         yOffset = 0.25 + Math.cos((t - 0.5) * Math.PI) * 0.14;
       }
+    } else {
+      // Phyllotaxis spiral strictly inside the elliptical frosting top (0.82x radius margin)
+      const r = 0.94 * Math.sqrt((i + 0.5) / count);
+      const theta = i * goldenAngle;
+      // xRatio is multiplied by cakeWidth * 0.82 (= 1.64 * halfW), so 0.5 keeps x strictly inside 0.82 * halfW
+      xRatio = Math.cos(theta) * r * 0.5;
+      yOffset = Math.sin(theta) * r * 0.82;
     }
 
-    // Natural variance in candle resistance so progressive blowing puts them out one by one
+    // Natural variance in candle resistance so progressive blowing extinguishes waves of candles
     const centerBias = 1 - Math.abs(xRatio) * 0.35;
     const pseudoRand = ((i * 73 + 19) % 100) / 100;
-    const resistance = 0.68 + pseudoRand * 0.55 + (1 - centerBias) * 0.22;
+    const resistance = 0.55 + pseudoRand * 0.72 + (1 - centerBias) * 0.24;
 
     candles.push({
       id: i,
       xRatio,
       yOffset,
-      height: 0.92 + ((i * 17) % 16) / 100,
+      height: count > 20 ? 0.8 + ((i * 17) % 24) / 100 : 0.92 + ((i * 17) % 16) / 100,
       color: flavor.candlePalette[i % flavor.candlePalette.length],
       stripeColor: '#ffffff',
       lit: true,
@@ -115,7 +122,7 @@ function buildCandles(count: number, flavorId: CakeFlavorId): CandleState[] {
     });
   }
 
-  // Sort back-to-front so overlapping candles render with proper depth
+  // Sort back-to-front so overlapping candles render with proper 2.5D depth
   candles.sort((a, b) => a.yOffset - b.yOffset);
   return candles;
 }
@@ -227,7 +234,10 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
     let rafId = 0;
 
     const spawnSmoke = (x: number, y: number, count = 12) => {
-      for (let i = 0; i < count; i++) {
+      const maxSmoke = 220;
+      const budget = Math.max(0, maxSmoke - smokeRef.current.length);
+      const actualCount = Math.min(count, budget);
+      for (let i = 0; i < actualCount; i++) {
         smokeRef.current.push({
           x: x + (Math.random() - 0.5) * 4,
           y: y - i * 1.5,
@@ -245,19 +255,19 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
     const spawnConfetti = (cx: number, cy: number) => {
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       if (reduced) return;
-      const colors = ['#ffd166', '#ff6b8b', '#9bf6ff', '#a0e7e5', '#ffafcc', '#ffffff'];
-      for (let i = 0; i < 65; i++) {
-        const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 0.9;
-        const speed = 170 + Math.random() * 280;
+      const colors = ['#ffd166', '#ff6b8b', '#9bf6ff', '#a0e7e5', '#ffafcc', '#caffbf', '#ffffff'];
+      for (let i = 0; i < 120; i++) {
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.15;
+        const speed = 190 + Math.random() * 340;
         confettiRef.current.push({
-          x: cx + (Math.random() - 0.5) * 140,
-          y: cy - 30 + (Math.random() - 0.5) * 30,
+          x: cx + (Math.random() - 0.5) * 180,
+          y: cy - 20 + (Math.random() - 0.5) * 50,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 40,
-          size: 5 + Math.random() * 6,
+          vy: Math.sin(angle) * speed - 60,
+          size: 5 + Math.random() * 7,
           color: colors[i % colors.length],
           rotation: Math.random() * Math.PI * 2,
-          vRot: (Math.random() - 0.5) * 8,
+          vRot: (Math.random() - 0.5) * 10,
           alpha: 1,
         });
       }
@@ -272,12 +282,13 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
       const blow = blowRef.current;
       const flavor = CAKE_FLAVORS[flavorRef.current];
 
-      // Responsive cake geometry fitted inside both width and height
-      const cakeWidth = Math.max(170, Math.min(width * 0.74, height * 0.68, 340));
-      const cakeHeight = cakeWidth * 0.45;
-      const topEllipseRy = cakeWidth * 0.155;
+      // Responsive cake geometry fitted generously inside both width and height
+      const denseLayout = candles.length > 12;
+      const cakeWidth = Math.max(200, Math.min(width * 0.86, height * 0.84, 460));
+      const cakeHeight = cakeWidth * (denseLayout ? 0.42 : 0.45);
+      const topEllipseRy = cakeWidth * (denseLayout ? 0.195 : 0.16);
       const cx = width / 2;
-      const cakeTopY = height * 0.51;
+      const cakeTopY = height * (denseLayout ? 0.49 : 0.51);
       const cakeBottomY = cakeTopY + cakeHeight;
 
       // Update candle physics
@@ -286,13 +297,13 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
 
       for (const c of candles) {
         if (c.lit) {
-          // Proportional blow decay: gentle breeze tilts & shimmers; stronger/sustained blow snuffs out
-          if (blow > 0.12) {
-            const effectiveForce = Math.pow(blow - 0.04, 1.35) * 1.9;
+          // Proportional blow decay: gentle breeze tilts & weakens; sustained blow puts them out effortlessly
+          if (blow > 0.08) {
+            const effectiveForce = 0.25 + Math.pow(blow, 1.1) * 2.55;
             c.health = Math.max(0, c.health - (effectiveForce / c.resistance) * dt);
           } else {
             // Flame recovers slowly if user pauses blowing before candle goes out
-            c.health = Math.min(1, c.health + 0.45 * dt);
+            c.health = Math.min(1, c.health + 0.38 * dt);
           }
 
           const targetTilt = blow * (0.85 + Math.sin(t * 24 + c.phase) * 0.18);
@@ -304,20 +315,20 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
             c.ember = 1;
             anySnuffedThisFrame = true;
 
-            const candleX = cx + c.xRatio * (cakeWidth * 0.84);
+            const candleX = cx + c.xRatio * (cakeWidth * 0.82);
             const candleBaseY = cakeTopY + c.yOffset * topEllipseRy;
-            const candlePixelH = cakeHeight * 0.56 * c.height;
-            spawnSmoke(candleX, candleBaseY - candlePixelH - 6, 16);
+            const candlePixelH = cakeHeight * (candles.length > 20 ? 0.48 : 0.56) * c.height;
+            spawnSmoke(candleX, candleBaseY - candlePixelH - 6, candles.length > 20 ? 4 : 14);
           } else {
             litCount++;
           }
         } else {
           if (c.ember > 0) {
             c.ember = Math.max(0, c.ember - dt * 0.55);
-            if (Math.random() < 0.18) {
-              const candleX = cx + c.xRatio * (cakeWidth * 0.84);
+            if (Math.random() < (candles.length > 20 ? 0.06 : 0.18)) {
+              const candleX = cx + c.xRatio * (cakeWidth * 0.82);
               const candleBaseY = cakeTopY + c.yOffset * topEllipseRy;
-              const candlePixelH = cakeHeight * 0.56 * c.height;
+              const candlePixelH = cakeHeight * (candles.length > 20 ? 0.48 : 0.56) * c.height;
               spawnSmoke(candleX, candleBaseY - candlePixelH - 5, 1);
             }
           }
@@ -541,13 +552,16 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
       }
 
       // 7. Candles + Flames
-      const candleWidth = Math.max(8, Math.min(14, cakeWidth / Math.max(10, candleCount * 1.85)));
+      const denseMode = candles.length > 20;
+      const candleWidth = denseMode
+        ? Math.max(4, Math.min(7, cakeWidth / Math.max(24, Math.sqrt(candles.length) * 6.5)))
+        : Math.max(8, Math.min(14, cakeWidth / Math.max(10, candleCount * 1.85)));
       const hitboxes: Array<{ id: number; x: number; y: number; topY: number }> = [];
 
       for (const c of candles) {
         const candleX = cx + c.xRatio * (cakeWidth * 0.82);
         const candleBaseY = cakeTopY + c.yOffset * topEllipseRy;
-        const candlePixelH = cakeHeight * 0.56 * c.height;
+        const candlePixelH = cakeHeight * (denseMode ? 0.48 : 0.56) * c.height;
         const topY = candleBaseY - candlePixelH;
 
         hitboxes.push({ id: c.id, x: candleX, y: candleBaseY, topY });
@@ -555,13 +569,13 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
         // Base shadow on frosting
         ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
         ctx.beginPath();
-        ctx.ellipse(candleX, candleBaseY + 1, candleWidth * 0.65, 2.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(candleX, candleBaseY + 1, candleWidth * 0.65, denseMode ? 1.6 : 2.5, 0, 0, Math.PI * 2);
         ctx.fill();
 
         // Candle body
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(candleX - candleWidth / 2, topY, candleWidth, candlePixelH, 3);
+        ctx.roundRect(candleX - candleWidth / 2, topY, candleWidth, candlePixelH, denseMode ? 1.5 : 3);
         ctx.clip();
 
         ctx.fillStyle = c.color;
@@ -569,49 +583,53 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
 
         // Diagonal stripes
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-        ctx.lineWidth = Math.max(2, candleWidth * 0.22);
-        for (let sy = -candleWidth; sy < candlePixelH + candleWidth; sy += candleWidth * 0.95) {
+        ctx.lineWidth = Math.max(1.2, candleWidth * 0.22);
+        for (let sy = -candleWidth; sy < candlePixelH + candleWidth; sy += Math.max(4, candleWidth * 0.95)) {
           ctx.beginPath();
           ctx.moveTo(candleX - candleWidth, topY + sy);
           ctx.lineTo(candleX + candleWidth, topY + sy + candleWidth);
           ctx.stroke();
         }
 
-        // 3D cylindrical highlight & shade
-        const cShade = ctx.createLinearGradient(
-          candleX - candleWidth / 2,
-          0,
-          candleX + candleWidth / 2,
-          0
-        );
-        cShade.addColorStop(0, 'rgba(255,255,255,0.28)');
-        cShade.addColorStop(0.45, 'rgba(255,255,255,0)');
-        cShade.addColorStop(1, 'rgba(0,0,0,0.22)');
-        ctx.fillStyle = cShade;
-        ctx.fillRect(candleX - candleWidth / 2, topY, candleWidth, candlePixelH);
+        if (!denseMode) {
+          // 3D cylindrical highlight & shade
+          const cShade = ctx.createLinearGradient(
+            candleX - candleWidth / 2,
+            0,
+            candleX + candleWidth / 2,
+            0
+          );
+          cShade.addColorStop(0, 'rgba(255,255,255,0.28)');
+          cShade.addColorStop(0.45, 'rgba(255,255,255,0)');
+          cShade.addColorStop(1, 'rgba(0,0,0,0.22)');
+          ctx.fillStyle = cShade;
+          ctx.fillRect(candleX - candleWidth / 2, topY, candleWidth, candlePixelH);
+        }
         ctx.restore();
 
         // Wick
         ctx.strokeStyle = '#2d2320';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = denseMode ? 1.1 : 1.6;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(candleX, topY);
-        ctx.lineTo(candleX + c.tilt * 2, topY - 6);
+        ctx.lineTo(candleX + c.tilt * 2, topY - (denseMode ? 4 : 6));
         ctx.stroke();
+
+        const wickOffset = denseMode ? 4 : 6;
 
         // Glowing ember on recently snuffed wick
         if (!c.lit && c.ember > 0.02) {
           ctx.fillStyle = `rgba(255, 110, 30, ${c.ember})`;
           ctx.beginPath();
-          ctx.arc(candleX, topY - 6, 2.2, 0, Math.PI * 2);
+          ctx.arc(candleX, topY - wickOffset, denseMode ? 1.6 : 2.2, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Lit Flame
         if (c.lit && c.health > 0.01) {
           const wickTipX = candleX + c.tilt * 2;
-          const wickTipY = topY - 6;
+          const wickTipY = topY - wickOffset;
 
           const naturalSway = Math.sin(t * 7.2 + c.phase) * 0.08 + Math.sin(t * 13.5 + c.phase) * 0.04;
           const totalTilt = c.tilt + naturalSway;
@@ -619,26 +637,33 @@ export const CakeCanvas: React.FC<CakeCanvasProps> = ({
           // Shrink flame height proportionally to health and current blow intensity
           const blowSquash = Math.max(0.28, 1 - blow * 0.55);
           const healthScale = 0.35 + c.health * 0.65;
-          const flameH = Math.max(11, candleWidth * 2.35) * healthScale * blowSquash;
-          const flameW = Math.max(5.5, candleWidth * 0.82) * (0.6 + c.health * 0.4);
+          const flameH = Math.max(denseMode ? 8 : 11, candleWidth * 2.35) * healthScale * blowSquash;
+          const flameW = Math.max(denseMode ? 3.4 : 5.5, candleWidth * 0.82) * (0.6 + c.health * 0.4);
 
-          // Flame halo
-          const haloRadius = flameH * 2.4;
-          const halo = ctx.createRadialGradient(
-            wickTipX,
-            wickTipY - flameH * 0.45,
-            1,
-            wickTipX,
-            wickTipY - flameH * 0.45,
-            haloRadius
-          );
-          halo.addColorStop(0, `rgba(255, 195, 80, ${0.42 * c.health})`);
-          halo.addColorStop(0.5, `rgba(255, 120, 40, ${0.14 * c.health})`);
-          halo.addColorStop(1, 'rgba(255, 100, 20, 0)');
-          ctx.fillStyle = halo;
-          ctx.beginPath();
-          ctx.arc(wickTipX, wickTipY - flameH * 0.45, haloRadius, 0, Math.PI * 2);
-          ctx.fill();
+          // Flame halo (fast circle fill in dense mode to keep 60fps with 55-100 candles)
+          const haloRadius = flameH * (denseMode ? 1.8 : 2.4);
+          if (denseMode) {
+            ctx.fillStyle = `rgba(255, 185, 70, ${0.18 * c.health})`;
+            ctx.beginPath();
+            ctx.arc(wickTipX, wickTipY - flameH * 0.45, haloRadius, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const halo = ctx.createRadialGradient(
+              wickTipX,
+              wickTipY - flameH * 0.45,
+              1,
+              wickTipX,
+              wickTipY - flameH * 0.45,
+              haloRadius
+            );
+            halo.addColorStop(0, `rgba(255, 195, 80, ${0.42 * c.health})`);
+            halo.addColorStop(0.5, `rgba(255, 120, 40, ${0.14 * c.health})`);
+            halo.addColorStop(1, 'rgba(255, 100, 20, 0)');
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(wickTipX, wickTipY - flameH * 0.45, haloRadius, 0, Math.PI * 2);
+            ctx.fill();
+          }
 
           // Outer flame teardrop
           ctx.save();
