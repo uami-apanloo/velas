@@ -203,11 +203,11 @@ export default function App() {
           }`}
         >
           {/* Greeting Headline */}
-          <div className="px-5 pt-5 pb-1 text-center z-10 pointer-events-none">
+          <div className="px-4 pt-3 sm:pt-5 pb-1 text-center z-10 pointer-events-none">
             <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-[#faf4ec] text-balance">
               {wishText.trim() || '¡Feliz Cumpleaños!'}
             </h1>
-            <p className="mt-1.5 text-sm text-[#c7bacb] max-w-md mx-auto">
+            <p className="mt-1 text-xs sm:text-sm text-[#c7bacb] max-w-md mx-auto">
               {allExtinguished
                 ? '¡Todas las velas se apagaron! Que se cumpla tu deseo.'
                 : micStatus === 'active'
@@ -221,7 +221,7 @@ export default function App() {
           </div>
 
           {/* Interactive Canvas */}
-          <div className="flex-1 min-h-[280px] sm:min-h-[380px] xl:min-h-[460px] relative">
+          <div className="flex-1 min-h-[220px] sm:min-h-[360px] xl:min-h-[450px] relative">
             <CakeCanvas
               candleCount={candleCount}
               flavorId={flavorId}
