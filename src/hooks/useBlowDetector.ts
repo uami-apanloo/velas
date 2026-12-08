@@ -30,7 +30,7 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
 
   const smoothedLevelRef = useRef(0);
   const sustainGateRef = useRef(0);
-  const ambientRmsRef = useRef(0.008);
+  const ambientRmsRef = useRef(0.006);
   const sensitivityRef = useRef(sensitivity);
 
   useEffect(() => {
@@ -58,18 +58,35 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
   }, []);
 
   const startMic = useCallback(async () => {
-    // If AudioContext already exists and is suspended, resume it directly inside user gesture
-    if (audioCtxRef.current && analyserRef.current) {
-      if (audioCtxRef.current.state === 'suspended') {
+    // If AudioContext already exists and stream is alive, resume on any non-running state (suspended/interrupted on iPadOS)
+    const hasLiveTrack = streamRef.current?.getAudioTracks().some((t) => t.readyState === 'live');
+    if (audioCtxRef.current && analyserRef.current && hasLiveTrack) {
+      if (audioCtxRef.current.state !== 'running') {
         try {
           await audioCtxRef.current.resume();
-          setMicStatus('active');
-          setErrorMessage(null);
+          if ((audioCtxRef.current.state as string) === 'running') {
+            setMicStatus('active');
+            setErrorMessage(null);
+          }
         } catch {
           // keep suspended
         }
       }
       return;
+    }
+
+    // Clean up any stale stream/context before re-initializing
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
     }
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -82,14 +99,15 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
     setMicStatus('requesting');
 
     try {
-      // Disable browser noise suppression & AGC so airflow turbulence isn't filtered out
+      // Keep autoGainControl enabled so distant iPad bezel mics keep usable gain,
+      // while disabling noiseSuppression & echoCancellation so breath airflow isn't canceled
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: false,
             noiseSuppression: false,
-            autoGainControl: false,
+            autoGainControl: true,
           },
         });
       } catch {
@@ -108,7 +126,7 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
       }
 
       const ctx = new AudioContextClass();
-      if (ctx.state === 'suspended') {
+      if (ctx.state !== 'running') {
         await ctx.resume().catch(() => {});
       }
 
@@ -121,26 +139,44 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
       streamRef.current = stream;
       audioCtxRef.current = ctx;
       analyserRef.current = analyser;
-      ambientRmsRef.current = 0.008;
+      ambientRmsRef.current = 0.006;
       smoothedLevelRef.current = 0;
       sustainGateRef.current = 0;
 
-      if (ctx.state === 'suspended') {
+      ctx.onstatechange = () => {
+        if (!audioCtxRef.current) return;
+        const st = audioCtxRef.current.state as string;
+        if (st === 'running') {
+          setMicStatus('active');
+        } else if (st === 'suspended' || st === 'interrupted') {
+          setMicStatus('suspended');
+        }
+      };
+
+      if (ctx.state !== 'running') {
         setMicStatus('suspended');
+        // iPadOS Safari strictly requires touchend / click / keydown for Web Audio unlock
         const resumeOnGesture = () => {
-          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-            audioCtxRef.current
+          const activeCtx = audioCtxRef.current;
+          if (activeCtx && activeCtx.state !== 'running') {
+            activeCtx
               .resume()
               .then(() => {
-                setMicStatus('active');
+                if ((activeCtx.state as string) === 'running') {
+                  setMicStatus('active');
+                }
               })
               .catch(() => {});
           }
-          window.removeEventListener('pointerdown', resumeOnGesture);
-          window.removeEventListener('keydown', resumeOnGesture);
+          if (!activeCtx || activeCtx.state === 'running') {
+            window.removeEventListener('touchend', resumeOnGesture);
+            window.removeEventListener('click', resumeOnGesture);
+            window.removeEventListener('keydown', resumeOnGesture);
+          }
         };
-        window.addEventListener('pointerdown', resumeOnGesture, { once: true });
-        window.addEventListener('keydown', resumeOnGesture, { once: true });
+        window.addEventListener('touchend', resumeOnGesture, { passive: true });
+        window.addEventListener('click', resumeOnGesture, { passive: true });
+        window.addEventListener('keydown', resumeOnGesture, { passive: true });
       } else {
         setMicStatus('active');
       }
@@ -150,23 +186,23 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
       const sampleRate = ctx.sampleRate || 48000;
       const binHz = sampleRate / analyser.fftSize;
 
-      // 1. Low wind / breath turbulence band: 20 Hz - 280 Hz
+      // 1. Low wind / breath turbulence band: 20 Hz - 300 Hz
       const windLowStart = Math.max(1, Math.floor(20 / binHz));
-      const windLowEnd = Math.min(freqData.length - 1, Math.ceil(280 / binHz));
+      const windLowEnd = Math.min(freqData.length - 1, Math.ceil(300 / binHz));
 
       // 2. Vocal formant core: 360 Hz - 1400 Hz
       const vocalStart = Math.max(windLowEnd + 1, Math.floor(360 / binHz));
       const vocalEnd = Math.min(freqData.length - 1, Math.ceil(1400 / binHz));
 
-      // 3. Flatness inspection band: 180 Hz - 2400 Hz (separates broadband air from harmonic voices/music)
+      // 3. Flatness inspection band: 180 Hz - 2400 Hz
       const flatStart = Math.max(1, Math.floor(180 / binHz));
       const flatEnd = Math.min(freqData.length - 1, Math.ceil(2400 / binHz));
 
-      // 4. Air hiss / breath friction band: 1800 Hz - 6500 Hz
-      const hissStart = Math.max(1, Math.floor(1800 / binHz));
+      // 4. Air hiss / breath friction band: 1600 Hz - 6500 Hz (strong on iPad bezel mics)
+      const hissStart = Math.max(1, Math.floor(1600 / binHz));
       const hissEnd = Math.min(freqData.length - 1, Math.ceil(6500 / binHz));
 
-      // Pitch autocorrelation lags (95 Hz - 420 Hz) to detect speech/singing/music
+      // Pitch autocorrelation lags (95 Hz - 420 Hz)
       const minLag = Math.max(20, Math.floor(sampleRate / 420));
       const maxLag = Math.min(700, Math.ceil(sampleRate / 95));
 
@@ -176,7 +212,7 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
       const sampleLoop = () => {
         if (!analyserRef.current) return;
 
-        if (audioCtxRef.current?.state === 'suspended') {
+        if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
           rafRef.current = requestAnimationFrame(sampleLoop);
           return;
         }
@@ -202,9 +238,9 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
         }
         const rms = Math.sqrt(sumSq / timeData.length);
 
-        // 2. Normalized Pitch Autocorrelation (voice/music > 0.44, turbulent blowing < 0.36)
+        // 2. Normalized Pitch Autocorrelation (voice/music > 0.45, turbulent blowing < 0.36)
         let maxPeriodicity = 0;
-        if (rms > 0.004) {
+        if (rms > 0.003) {
           const corrLen = 1024;
           let baseEnergy = 0;
           for (let i = 0; i < corrLen; i += 2) {
@@ -233,13 +269,15 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
         // 3. Linear-Power Spectrum Bands
         let windLowPower = 0;
         for (let i = windLowStart; i <= windLowEnd; i++) {
-          windLowPower += Math.pow(10, Math.max(-110, freqData[i]) / 10);
+          const db = Number.isFinite(freqData[i]) ? Math.max(-110, freqData[i]) : -110;
+          windLowPower += Math.pow(10, db / 10);
         }
         windLowPower /= Math.max(1, windLowEnd - windLowStart + 1);
 
         let vocalPower = 0;
         for (let i = vocalStart; i <= vocalEnd; i++) {
-          vocalPower += Math.pow(10, Math.max(-110, freqData[i]) / 10);
+          const db = Number.isFinite(freqData[i]) ? Math.max(-110, freqData[i]) : -110;
+          vocalPower += Math.pow(10, db / 10);
         }
         vocalPower /= Math.max(1, vocalEnd - vocalStart + 1);
 
@@ -247,7 +285,8 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
         let flatLogSum = 0;
         const flatCount = Math.max(1, flatEnd - flatStart + 1);
         for (let i = flatStart; i <= flatEnd; i++) {
-          const p = Math.pow(10, Math.max(-110, freqData[i]) / 10);
+          const db = Number.isFinite(freqData[i]) ? Math.max(-110, freqData[i]) : -110;
+          const p = Math.pow(10, db / 10);
           flatPowerSum += p;
           flatLogSum += Math.log(p + 1e-12);
         }
@@ -257,7 +296,8 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
 
         let hissPower = 0;
         for (let i = hissStart; i <= hissEnd; i++) {
-          hissPower += Math.pow(10, Math.max(-110, freqData[i]) / 10);
+          const db = Number.isFinite(freqData[i]) ? Math.max(-110, freqData[i]) : -110;
+          hissPower += Math.pow(10, db / 10);
         }
         hissPower /= Math.max(1, hissEnd - hissStart + 1);
 
@@ -270,52 +310,47 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
         }
 
         // 5. Blow vs Speech/Music/Clap Classifier
-        // a) Periodicity rejection: speech, singing, whistling, and melodic music are strongly periodic
         const aperiodicScore =
           maxPeriodicity >= 0.48
             ? 0
             : Math.max(0, Math.min(1, (0.48 - maxPeriodicity) / 0.18));
 
-        // b) Broadband flatness: blowing has continuous noise across bins (0.12 - 0.65); tonal voices have deep valleys (< 0.08)
         const flatnessScore =
           spectralFlatness <= 0.08
             ? 0
             : Math.max(0, Math.min(1, (spectralFlatness - 0.08) / 0.22));
 
-        // c) Wind shape bonus: blowing adds low turbulence + air hiss vs pure vocal mid-formants
         const windShapeRatio =
-          (windLowPower * 1.3 + hissPower * 1.1) / Math.max(1e-10, vocalPower);
+          (windLowPower * 1.25 + hissPower * 1.35) / Math.max(1e-10, vocalPower);
         const windShapeScore = Math.max(
-          0.35,
-          Math.min(1, (Math.log10(windShapeRatio + 1e-4) + 0.8) / 1.3)
+          0.4,
+          Math.min(1, (Math.log10(windShapeRatio + 1e-4) + 0.85) / 1.3)
         );
 
         const blowPurity = aperiodicScore * flatnessScore * windShapeScore;
 
-        // 6. Calibrated RMS threshold (works cleanly on both PC & mobile mics without AGC)
+        // 6. Sensitivity-scaled RMS threshold (tuned for both phone close mics and distant iPad bezel mics)
         const sens = sensitivityRef.current; // 0.15 .. 1.60
-        // At default sens=0.70 -> ~0.020; at min sens=0.15 -> ~0.048; at max sens=1.60 -> ~0.008
-        const minActivationRms = 0.008 + Math.pow((1.6 - sens) / 1.45, 1.35) * 0.04;
-        const effectiveFloor = Math.max(ambientRmsRef.current * 1.9, minActivationRms);
+        const minActivationRms = 0.005 + Math.pow((1.6 - sens) / 1.45, 1.35) * 0.038;
+        const effectiveFloor = Math.max(ambientRmsRef.current * 1.75, minActivationRms);
         const excessRms = Math.max(0, rms - effectiveFloor);
 
-        // 7. Sustained airflow gate (~115ms continuous blow -> ignores short claps & desk knocks)
-        const passesSignature = excessRms > 0.0025 && blowPurity > 0.22;
+        // 7. Sustained airflow gate (~105ms continuous blow -> ignores short claps & taps)
+        const passesSignature = excessRms > 0.002 && blowPurity > 0.2;
         if (passesSignature) {
-          sustainGateRef.current = Math.min(1, sustainGateRef.current + dt * 7.5);
+          sustainGateRef.current = Math.min(1, sustainGateRef.current + dt * 8.2);
         } else {
           sustainGateRef.current = Math.max(0, sustainGateRef.current - dt * 6.0);
         }
 
-        const gated = sustainGateRef.current > 0.35 ? sustainGateRef.current : 0;
+        const gated = sustainGateRef.current > 0.32 ? sustainGateRef.current : 0;
 
-        // Scale intensity cleanly across real blow dynamic range
-        const fullScaleRms = 0.085 / Math.max(0.35, sens);
-        const normalizedStrength = Math.min(1, excessRms / Math.max(0.018, fullScaleRms));
+        const fullScaleRms = 0.072 / Math.max(0.35, sens);
+        const normalizedStrength = Math.min(1, excessRms / Math.max(0.015, fullScaleRms));
 
-        const targetBlow = Math.min(1, normalizedStrength * blowPurity * gated * 1.35);
+        const targetBlow = Math.min(1, normalizedStrength * blowPurity * gated * 1.45);
 
-        const alpha = targetBlow > smoothedLevelRef.current ? 0.32 : 0.2;
+        const alpha = targetBlow > smoothedLevelRef.current ? 0.34 : 0.2;
         smoothedLevelRef.current =
           smoothedLevelRef.current * (1 - alpha) + targetBlow * alpha;
 
@@ -330,10 +365,12 @@ export function useBlowDetector({ sensitivity }: UseBlowDetectorOptions): UseBlo
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setMicStatus('denied');
-        setErrorMessage('Permiso de micrófono denegado. Actívalo en el navegador para poder soplar.');
+        setErrorMessage(
+          'Permiso de micrófono denegado. En iPad/Safari revisa Ajustes o toca "Permitir micrófono".'
+        );
       } else {
         setMicStatus('denied');
-        setErrorMessage('No se pudo acceder al micrófono.');
+        setErrorMessage('No se pudo acceder al micrófono. Toca "Permitir micrófono" para reintentar.');
       }
     }
   }, []);
